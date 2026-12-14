@@ -46,6 +46,7 @@ static void nv_help(int viewer, const char *argv0) {
         "  arrows                move a zoomed image\n"
         "  W                     back to the image's own size\n"
         "  F / F11               full screen\n"
+        "  B / Shift+B           add / remove the image's full path in favorites.txt in your home folder\n"
         "  E / Shift+E           exposure (DNG, DICOM) / background color (drawings) / DjVu smoothing\n"
         "  R / Shift+R           CW/CCW turn the image by 90 degrees\n"
         "%s"

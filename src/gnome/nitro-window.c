@@ -609,6 +609,61 @@ static void toggle_slideshow_pause(NitroWindow *self) {
     update_title(self);
 }
 
+// B / Shift+B: the current image's full path in ~/favorites.txt, one per line (add: if not there yet)
+static void favorite_toggle(NitroWindow *self, gboolean add) {
+    if (!self->files || self->files->len == 0 || self->index < 0 || self->index >= (gint)self->files->len) return;
+    char *given = g_file_get_path(g_ptr_array_index(self->files, self->index));
+    if (!given) return;
+    char *full = g_canonicalize_filename(given, NULL);
+    g_free(given);
+    char *fav = g_build_filename(g_get_home_dir(), "favorites.txt", NULL);
+    char *text = NULL;
+    gsize len = 0;
+    if (!g_file_get_contents(fav, &text, &len, NULL) || !text) {
+        if (g_file_test(fav, G_FILE_TEST_EXISTS)) {   // (do not overwrite a list we cannot read)
+            g_free(fav);
+            g_free(full);
+            return;
+        }
+        text = g_strdup("");
+    }
+    const char *body = text;
+    gboolean bom = g_str_has_prefix(body, "\xEF\xBB\xBF");
+    if (bom) body += 3;
+    gchar **lines = g_strsplit(body, "\n", -1);
+    gint n = (gint)g_strv_length(lines);
+    if (n > 0 && lines[n - 1][0] == '\0') n--;   // the newline after the last path
+    for (gint i = 0; i < n; i++) {
+        gsize l = strlen(lines[i]);
+        if (l && lines[i][l - 1] == '\r') lines[i][l - 1] = '\0';
+    }
+    gboolean found = FALSE;
+    for (gint i = 0; i < n; i++)
+        if (g_strcmp0(lines[i], full) == 0) { found = TRUE; break; }
+    if (add != found) {   // something to do: rewrite the list without it (an add appends it)
+        GString *out = g_string_new(bom ? "\xEF\xBB\xBF" : "");
+        for (gint i = 0; i < n; i++) {
+            if (g_strcmp0(lines[i], full) == 0) continue;
+            g_string_append(out, lines[i]);
+            g_string_append_c(out, '\n');
+        }
+        if (add) {
+            g_string_append(out, full);
+            g_string_append_c(out, '\n');
+        }
+        GError *error = NULL;
+        if (!g_file_set_contents(fav, out->str, (gssize)out->len, &error)) {
+            g_warning("cannot write %s: %s", fav, error ? error->message : "?");
+            g_clear_error(&error);
+        }
+        g_string_free(out, TRUE);
+    }
+    g_strfreev(lines);
+    g_free(fav);
+    g_free(full);
+    g_free(text);
+}
+
 static gboolean key_pressed(GtkEventControllerKey *controller, guint keyval, guint keycode,
                             GdkModifierType state, gpointer user_data) {
     NitroWindow *self = NITRO_WINDOW(user_data);
@@ -658,6 +713,9 @@ static gboolean key_pressed(GtkEventControllerKey *controller, guint keyval, gui
         delete_current(self); return TRUE;
     case GDK_KEY_u: case GDK_KEY_U:
         undo_delete(self); return TRUE;
+    case GDK_KEY_b: case GDK_KEY_B:
+        if (state & (GDK_CONTROL_MASK | GDK_ALT_MASK)) return FALSE;
+        favorite_toggle(self, !shift); return TRUE;
     case GDK_KEY_z: case GDK_KEY_Z:
         if (!(state & GDK_CONTROL_MASK)) return FALSE;
         undo_delete(self); return TRUE;

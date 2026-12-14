@@ -86,6 +86,7 @@ fájlválasztó ablakot nyit.
 | E / Shift + E | DNG, RW2, régebbi ARW, DICOM: 1/3 EV-vel világosabb / sötétebb (±3 EV-ig); vektoros rajzok: háttérszín váltása; DjVu: a felnagyított szöveg éleinek simítása (ki / sima / simább); lapozáskor megmarad |
 | Del (Macen ⌘ + Backspace is) | törlés: a fájl a mellette lévő (rejtett) `.delete` mappába kerül, jön a következő kép; semmi nem vész el |
 | U / Ctrl + Z (Macen ⌘ Z) | az utolsó törlés visszavonása: a fájl visszakerül a helyére |
+| B / Shift + B | a kép teljes elérési útjának hozzáadása a felhasználói mappa `favorites.txt` fájljához (Shifttel eltávolítja) |
 | F / F11 | teljes képernyő be/ki |
 | P | diavetítés szüneteltetése / folytatása |
 | Esc / Q | kilépés (Esc teljes képernyőn: vissza ablakba) |

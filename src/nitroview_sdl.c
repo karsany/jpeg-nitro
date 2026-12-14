@@ -2015,6 +2015,81 @@ static char key_char(SDL_Scancode sc, SDL_Keymod mod) {
     return k > 0 && k < 128 ? (char)k : 0;
 }
 
+// B / Shift+B: add the current image's full path to ~/favorites.txt (or remove it)
+static char *favorites_full_path(const char *p) {
+    if (p[0] == '/') return strdup(p);
+    char *cwd = getcwd(NULL, 0);
+    if (!cwd) return strdup(p);
+    size_t n = strlen(cwd) + strlen(p) + 2;
+    char *r = malloc(n);
+    if (r) snprintf(r, n, "%s/%s", cwd, p);
+    free(cwd);
+    return r ? r : strdup(p);
+}
+
+static void favorite(int add) {
+    if (!V.nfiles) return;
+    const char *home = getenv("HOME");
+    if (!home || !*home) return;
+    char *full = favorites_full_path(V.files[V.index]);
+    if (!full) return;
+    size_t fn = strlen(home) + sizeof "/favorites.txt";
+    char *fav = malloc(fn);
+    if (!fav) { free(full); return; }
+    snprintf(fav, fn, "%s/favorites.txt", home);
+    char *data = NULL;
+    size_t len = 0;
+    FILE *f = fopen(fav, "rb");
+    if (!f && access(fav, F_OK) == 0) {   // (cannot read: do not overwrite)
+        free(fav);
+        free(full);
+        return;
+    }
+    if (f) {
+        if (fseek(f, 0, SEEK_END) == 0) {
+            long sz = ftell(f);
+            if (sz > 0 && fseek(f, 0, SEEK_SET) == 0) {
+                data = malloc((size_t)sz);
+                if (data && fread(data, 1, (size_t)sz, f) == (size_t)sz) len = (size_t)sz;
+                else { free(data); data = NULL; len = 0; }
+            }
+        }
+        fclose(f);
+    }
+    size_t start = len >= 3 && (unsigned char)data[0] == 0xEF && (unsigned char)data[1] == 0xBB &&
+                   (unsigned char)data[2] == 0xBF ? 3 : 0;   // (a UTF-8 BOM)
+    size_t pl = strlen(full);
+    int found = 0;
+    for (size_t i = start; i < len && !found;) {
+        size_t j = i; while (j < len && data[j] != '\n') j++;
+        size_t k = j; if (k > i && data[k - 1] == '\r') k--;
+        if (k - i == pl && memcmp(data + i, full, pl) == 0) found = 1;
+        i = j < len ? j + 1 : j;
+    }
+    if (add != found) {   // something to do: rewrite the list without it (an add appends it)
+        f = fopen(fav, "wb");
+        if (f) {
+            if (start) fwrite(data, 1, start, f);
+            for (size_t i = start; i < len;) {
+                size_t j = i; while (j < len && data[j] != '\n') j++;
+                size_t eol = j < len ? j + 1 : j;
+                size_t k = j; if (k > i && data[k - 1] == '\r') k--;
+                if (!(k - i == pl && memcmp(data + i, full, pl) == 0)) fwrite(data + i, 1, eol - i, f);
+                i = eol;
+            }
+            if (add) {
+                if (len > start && data[len - 1] != '\n') fputc('\n', f);
+                fwrite(full, 1, pl, f);
+                fputc('\n', f);
+            }
+            fclose(f);
+        }
+    }
+    free(data);
+    free(fav);
+    free(full);
+}
+
 static void on_char(char ch) {   // zoom keys by character (key_char): any keyboard layout, the numeric keypad too
     Decoded *cur = V.nfiles ? loader_get(V.index) : NULL;
     switch (ch) {
@@ -2028,6 +2103,8 @@ static void on_char(char ch) {   // zoom keys by character (key_char): any keybo
     case 'r': turn_image(1); break;
     case 'R': turn_image(-1); break;
     case 'u': case 'U': undo_delete(); break;
+    case 'b': favorite(1); break;
+    case 'B': favorite(0); break;   // Shift+B: remove it again
     case 'e': case 'E':   // DNG: brighter / (E) darker, 1/3 EV; a drawing: the next / (E) previous background
 #ifdef NV_VECTOR
         if (cur && cur->vec) {

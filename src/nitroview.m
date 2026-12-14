@@ -836,6 +836,7 @@ static NSArray<NSString *> *dropped_paths(id<NSDraggingInfo> info);
 - (void)page:(NSInteger)delta;
 - (void)openFiles:(NSArray<NSString *> *)files lazyDir:(BOOL)lazy;
 - (void)windowToImage;
+- (void)favorite:(BOOL)add;
 // used by --zoomtest
 - (void)testKey:(char)k image:(Decoded *)d view:(CGSize)ds;
 - (DrawParams)drawParams:(Decoded *)d view:(CGSize)ds;
@@ -1463,6 +1464,13 @@ static int debug_zoom(void) {   // NV_DEBUG_ZOOM=1: log wheel / pinch events and
             [_loader displaySettingChanged:0];
             return;
         }
+        case 'b': case 'B':   // B / Shift+B: add the image's full path to ~/favorites.txt (or remove it)
+            if (e.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption)) {
+                [super keyDown:e];
+                return;
+            }
+            [self favorite:(e.modifierFlags & NSEventModifierFlagShift) == 0];
+            return;
         default: break;
         }
     }
@@ -1511,6 +1519,37 @@ static int debug_zoom(void) {   // NV_DEBUG_ZOOM=1: log wheel / pinch events and
         break;
     default: [super keyDown:e];
     }
+}
+
+// B / Shift+B: the current image's full path in ~/favorites.txt, one per line (add: if not there yet)
+- (void)favorite:(BOOL)add {
+    if (_files.count == 0) return;
+    NSString *path = _files[_index];
+    NSString *full = path;
+    if (!full.isAbsolutePath)
+        full = [[[NSFileManager defaultManager] currentDirectoryPath] stringByAppendingPathComponent:path];
+    full = full.stringByStandardizingPath;
+    NSString *fav = [NSHomeDirectory() stringByAppendingPathComponent:@"favorites.txt"];
+    BOOL exists = [[NSFileManager defaultManager] fileExistsAtPath:fav];
+    NSString *text = [NSString stringWithContentsOfFile:fav encoding:NSUTF8StringEncoding error:NULL];
+    if (!text) {
+        if (exists) return;   // (do not overwrite a list we cannot read)
+        text = @"";
+    }
+    if ([text hasPrefix:@"\uFEFF"]) text = [text substringFromIndex:1];   // (a BOM)
+    NSMutableArray<NSString *> *lines = [[text componentsSeparatedByString:@"\n"] mutableCopy];
+    if (lines.count && lines.lastObject.length == 0) [lines removeLastObject];   // the newline after the last path
+    for (NSUInteger i = 0; i < lines.count; i++)
+        if ([lines[i] hasSuffix:@"\r"]) lines[i] = [lines[i] substringToIndex:lines[i].length - 1];
+    BOOL found = [lines containsObject:full];
+    if (add == found) return;   // already there / not there
+    if (add) [lines addObject:full];
+    else [lines removeObject:full];
+    NSString *out = lines.count ? [[lines componentsJoinedByString:@"\n"] stringByAppendingString:@"\n"] : @"";
+    NSError *error = nil;
+    if (![out writeToFile:fav atomically:YES encoding:NSUTF8StringEncoding error:&error])
+        fprintf(stderr, "cannot write %s: %s\n", fav.fileSystemRepresentation,
+                error ? error.localizedDescription.UTF8String : "?");
 }
 
 - (void)mtkView:(MTKView *)view drawableSizeWillChange:(CGSize)size {

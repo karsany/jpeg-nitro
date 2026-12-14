@@ -10,7 +10,8 @@
 // PgUp/Backspace previous, Home/End, +/- zoom, 0 fit to screen, 1..8 zoom 100..800%,
 // W window to image, arrows pan, F/F11 full screen, P pause slideshow, Esc/Q quit,
 // [ / ] the pages of a multi-page CorelDRAW drawing, O / Shift+O open files / a folder,
-// Del / U delete (into .delete) / undo, E / Shift+E DNG exposure.
+// Del / U delete (into .delete) / undo, E / Shift+E DNG exposure,
+// B / Shift+B add / remove the image's path in favorites.txt.
 //
 // Pipeline: file -> nitrojpeg (also the JPEG inside CR2 / NEF / ARW / RAF raws) / nitropng / nitropsd /
 // nitroheic + nitrohevc / nitrowebp / nitrodng / nitrotiff / nitroavif (NV_DAV1D) (multi-threaded, into
@@ -1722,6 +1723,86 @@ static void anchor_of(LPARAM lp, int screen, double *ax, double *ay) {   // devi
     *ay = p.y - V.vh / 2.0;
 }
 
+// B / Shift+B: add the current image's full path to %USERPROFILE%\favorites.txt (or remove it)
+static int favorites_path(wchar_t *out, size_t cap) {
+    wchar_t home[1024];
+    DWORD n = GetEnvironmentVariableW(L"USERPROFILE", home, (DWORD)(sizeof home / sizeof *home));
+    if (!n || n >= sizeof home / sizeof *home) {
+        wchar_t drive[16], rest[1024];
+        DWORD dn = GetEnvironmentVariableW(L"HOMEDRIVE", drive, (DWORD)(sizeof drive / sizeof *drive));
+        DWORD rn = GetEnvironmentVariableW(L"HOMEPATH", rest, (DWORD)(sizeof rest / sizeof *rest));
+        if (!dn || dn >= sizeof drive / sizeof *drive || !rn || rn >= sizeof rest / sizeof *rest) return -1;
+        if (swfmt(home, sizeof home / sizeof *home, L"%ls%ls", drive, rest)) return -1;
+    }
+    return swfmt(out, cap, L"%ls\\favorites.txt", home);
+}
+
+static wchar_t *favorites_full_path(const wchar_t *p) {
+    DWORD n = GetFullPathNameW(p, 0, NULL, NULL);
+    wchar_t *r = n ? malloc((size_t)n * sizeof *r) : NULL;
+    if (!r || !GetFullPathNameW(p, n, r, NULL)) { free(r); return _wcsdup(p); }
+    return r;
+}
+
+static void favorite(int add) {
+    if (V.nfiles <= 0) return;
+    wchar_t fav[1200];
+    if (favorites_path(fav, sizeof fav / sizeof *fav)) return;
+    wchar_t *full_w = favorites_full_path(V.files[V.index]);
+    char *full = full_w ? utf8_dup(full_w) : NULL;
+    free(full_w);
+    if (!full) return;
+    char *data = NULL;
+    size_t len = 0;
+    FILE *f = _wfopen(fav, L"rb");
+    if (!f && GetFileAttributesW(fav) != INVALID_FILE_ATTRIBUTES) {   // (cannot read: do not overwrite)
+        free(full);
+        return;
+    }
+    if (f) {
+        if (fseek(f, 0, SEEK_END) == 0) {
+            long sz = ftell(f);
+            if (sz > 0 && fseek(f, 0, SEEK_SET) == 0) {
+                data = malloc((size_t)sz);
+                if (data && fread(data, 1, (size_t)sz, f) == (size_t)sz) len = (size_t)sz;
+                else { free(data); data = NULL; len = 0; }
+            }
+        }
+        fclose(f);
+    }
+    size_t start = len >= 3 && (unsigned char)data[0] == 0xEF && (unsigned char)data[1] == 0xBB &&
+                   (unsigned char)data[2] == 0xBF ? 3 : 0;   // (a UTF-8 BOM)
+    size_t pl = strlen(full);
+    int found = 0;
+    for (size_t i = start; i < len && !found;) {
+        size_t j = i; while (j < len && data[j] != '\n') j++;
+        size_t k = j; if (k > i && data[k - 1] == '\r') k--;
+        if (k - i == pl && _strnicmp(data + i, full, pl) == 0) found = 1;
+        i = j < len ? j + 1 : j;
+    }
+    if (add != found) {   // something to do: rewrite the list without it (an add appends it)
+        f = _wfopen(fav, L"wb");
+        if (f) {
+            if (start) fwrite(data, 1, start, f);
+            for (size_t i = start; i < len;) {
+                size_t j = i; while (j < len && data[j] != '\n') j++;
+                size_t eol = j < len ? j + 1 : j;
+                size_t k = j; if (k > i && data[k - 1] == '\r') k--;
+                if (!(k - i == pl && _strnicmp(data + i, full, pl) == 0)) fwrite(data + i, 1, eol - i, f);
+                i = eol;
+            }
+            if (add) {
+                if (len > start && data[len - 1] != '\n') fputc('\n', f);
+                fwrite(full, 1, pl, f);
+                fputc('\n', f);
+            }
+            fclose(f);
+        }
+    }
+    free(data);
+    free(full);
+}
+
 static void on_char(wchar_t ch) {   // zoom keys by character: any keyboard layout, the numeric keypad too
     Decoded *cur = loader_get(V.index);
     switch (ch) {
@@ -1734,6 +1815,7 @@ static void on_char(wchar_t ch) {   // zoom keys by character: any keyboard layo
     case L'w': case L'W': window_to_image(); break;
     case L'r': case L'R': turn_image(GetKeyState(VK_SHIFT) < 0 ? -1 : 1); break;
     case L'u': case L'U': case 26: undo_delete(); break;   // U, Ctrl+Z: undo the last Del
+    case L'b': case L'B': favorite(GetKeyState(VK_SHIFT) < 0 ? 0 : 1); break;   // B / Shift+B: favorites.txt
     case L'e': case L'E':   // DNG: brighter / (Shift) darker, 1/3 EV; a drawing: the next / (Shift) previous background
 #ifdef NV_VECTOR
         if (cur && cur->vec) {
